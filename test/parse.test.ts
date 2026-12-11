@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findClips, parseClipUrl, parseTimestamp } from "../src/server/clips/parse.js";
-import { parseInstagramEmbed } from "../src/server/clips/resolve.js";
+import { parseInstagramEmbed, parseTweet } from "../src/server/clips/resolve.js";
 import { commandsText, parseDuration } from "../src/server/bridge.js";
 import { adjust, votesText } from "../src/server/songs/commands.js";
 import { parseLength, parseLoudness } from "../src/server/songs/resolve.js";
@@ -238,5 +238,42 @@ describe("song loudness", () => {
     expect(songVolume(60, 0, true)).toBe(60);
     expect(songVolume(60, null, true)).toBe(60);
     expect(songVolume(40, -6, false)).toBe(40);
+  });
+});
+
+describe("parseTweet", () => {
+  it("takes a video tweet's playlist, poster and length, and drops the t.co link from its text", () => {
+    expect(
+      parseTweet({
+        id_str: "2130001333407055880",
+        text: "funny 😂 https://t.co/3CpI3fQCNH",
+        user: { screen_name: "os_mmd47" },
+        mediaDetails: [
+          {
+            type: "video",
+            media_url_https: "https://pbs.twimg.com/amplify_video_thumb/1/img/a.jpg",
+            video_info: {
+              duration_millis: 56238,
+              variants: [
+                { content_type: "video/mp4", url: "https://video.twimg.com/amplify_video/1/vid/avc1/320x320/a.mp4" },
+                { content_type: "application/x-mpegURL", url: "https://video.twimg.com/amplify_video/1/pl/a.m3u8" },
+              ],
+            },
+          },
+        ],
+      }),
+    ).toEqual({
+      title: "funny 😂",
+      author: "os_mmd47",
+      thumbnail: "https://pbs.twimg.com/amplify_video_thumb/1/img/a.jpg",
+      duration: 56,
+      mediaUrl: "https://video.twimg.com/amplify_video/1/pl/a.m3u8",
+    });
+  });
+
+  it("a text or photo tweet has no video, so it keeps the embed", () => {
+    const t = parseTweet({ id_str: "1", text: "hi", user: { screen_name: "a" }, mediaDetails: [{ type: "photo", media_url_https: "https://pbs.twimg.com/media/x.jpg" }] });
+    expect(t.mediaUrl).toBeNull();
+    expect(t.thumbnail).toBeNull();
   });
 });

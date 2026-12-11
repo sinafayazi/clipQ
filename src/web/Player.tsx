@@ -56,7 +56,7 @@ export function Player({ item, onEnded, volume, normalize = false, onPlaying, bl
     case "instagram":
       return <InstagramClip item={item} onEnded={onEnded} volume={volume} normalize={normalize} {...p} />;
     case "x":
-      return hidden ? null : <Frame src={`https://platform.twitter.com/embed/Tweet.html?id=${enc(item.clipId)}&theme=dark&dnt=true`} />;
+      return <XClip item={item} onEnded={onEnded} volume={volume} normalize={normalize} {...p} />;
     case "streamable":
       return hidden ? null : <Frame src={`https://streamable.com/e/${enc(item.clipId)}?autoplay=${auto}`} />;
   }
@@ -235,10 +235,39 @@ function InstagramClip({ item, onEnded, volume, normalize, onPlaying, blocked, a
   );
 }
 
-/** Kick's HLS clips, or (`file`) a plain video file from a site that allows cross-site use (Twitch's and Instagram's MP4s). */
+/**
+ * A video tweet plays in our own player, just the video (X's embed is the whole tweet in a small box).
+ * Text and photo tweets, and videos that won't load, use the embed.
+ */
+function XClip({ item, onEnded, volume, normalize, onPlaying, blocked, autoplay = true, control, hidden }: Props) {
+  const [failed, setFailed] = useState(false);
+  if (!item.mediaUrl || failed) {
+    if (hidden) return null;
+    return <Frame src={`https://platform.twitter.com/embed/Tweet.html?id=${enc(item.clipId)}&theme=dark&dnt=true`} />;
+  }
+  return (
+    <HlsVideo
+      src={item.mediaUrl}
+      noReferrer
+      onError={() => setFailed(true)}
+      onEnded={onEnded}
+      volume={volume}
+      normalize={normalize}
+      onPlaying={onPlaying}
+      blocked={blocked}
+      autoplay={autoplay}
+      control={control}
+    />
+  );
+}
+
+/**
+ * Kick's HLS clips, X's (`noReferrer`: its video server refuses requests that say they come from another
+ * site, so they're fetched without saying where from), or (`file`) a plain video file from a site that allows cross-site use (Twitch's and Instagram's MP4s). */
 function HlsVideo({
   src,
   file = false,
+  noReferrer = false,
   onError,
   onEnded,
   volume,
@@ -247,7 +276,7 @@ function HlsVideo({
   blocked,
   autoplay = true,
   control,
-}: { src: string; file?: boolean; onError?: () => void; onEnded: () => void; volume?: number; normalize?: boolean } & PlayState) {
+}: { src: string; file?: boolean; noReferrer?: boolean; onError?: () => void; onEnded: () => void; volume?: number; normalize?: boolean } & PlayState) {
   const ref = useRef<HTMLVideoElement>(null);
   const ended = useLatest(onEnded);
   const failed = useLatest(onError);
@@ -293,13 +322,27 @@ function HlsVideo({
 
     // hls.js wherever MSE exists. canPlayType() can't be trusted: some Chromium builds answer
     // "maybe" for HLS and then fail. Native playback is the fallback for iOS Safari.
-    import("hls.js").then(({ default: HlsLib }) => {
+    import("hls.js").then(({ default: HlsLib, FetchLoader }) => {
       if (cancelled) return;
       if (HlsLib.isSupported()) {
-        hls = new HlsLib({ enableWorker: true });
+        hls = new HlsLib(
+          noReferrer
+            ? {
+                enableWorker: true,
+                loader: FetchLoader,
+                fetchSetup: (ctx, init) => new Request(ctx.url, { ...init, referrerPolicy: "no-referrer" }),
+              }
+            : { enableWorker: true },
+        );
+        hls.on(HlsLib.Events.ERROR, (_e, data) => {
+          if (data.fatal) onFail();
+        });
         hls.loadSource(src);
         hls.attachMedia(video);
         setMeasurable(true);
+      } else if (noReferrer) {
+        onFail(); // the browser's own player would send the referer
+        return;
       } else {
         video.src = src;
       }

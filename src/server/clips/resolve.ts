@@ -120,7 +120,12 @@ const RESOLVERS: Record<ClipRef["provider"], (ref: ClipRef) => Promise<Result>> 
     return { ...EMPTY, title: o.title || null, author: o.author_name ?? null, thumbnail: o.thumbnail_url ?? null };
   },
 
+  // X's embed shows the whole tweet in a small box. Its tweet data (what that embed loads) has the
+  // video's HLS playlist, so the dashboard plays just the video, full size. Text and photo tweets,
+  // or X refusing the server, keep the embed.
   async x(ref) {
+    const t = await tweet(ref.id).catch(() => null);
+    if (t) return t;
     const o = await oembed(`https://publish.twitter.com/oembed?omit_script=1&url=${encodeURIComponent(ref.url)}`);
     const text = o.html ? stripTweetHtml(o.html) : null;
     return { ...EMPTY, title: text, author: o.author_name ?? null };
@@ -260,6 +265,46 @@ function oembed(url: string) {
 
 function ytThumb(id: string) {
   return `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+}
+
+/**
+ * A tweet from X's syndication endpoint, the one its embed uses (no key; the token is derived from the
+ * id the way the embed does). Null if it didn't answer with a tweet.
+ */
+async function tweet(id: string): Promise<ClipMeta | null> {
+  const token = ((Number(id) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
+  const t = await getJson<SyndicatedTweet>(`https://cdn.syndication.twimg.com/tweet-result?id=${id}&token=${token}&lang=en`);
+  if (!t?.id_str) return null;
+  return { ...EMPTY, ...parseTweet(t) };
+}
+
+/** Text, author and (for a video or GIF tweet) its first video's playlist, poster and length. */
+export function parseTweet(t: SyndicatedTweet): Omit<ClipMeta, "loudness"> {
+  const media = t.mediaDetails?.find((m) => m.type === "video" || m.type === "animated_gif");
+  const playlist = media?.video_info?.variants?.find((v) => v.content_type === "application/x-mpegURL")?.url;
+  const ms = media?.video_info?.duration_millis;
+  const text = (t.text ?? "")
+    .replace(/https:\/\/t\.co\/\w+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return {
+    title: text ? text.slice(0, 200) : null,
+    author: t.user?.screen_name ?? null,
+    thumbnail: media?.media_url_https ?? null,
+    duration: ms ? Math.round(ms / 1000) : null,
+    mediaUrl: playlist?.startsWith("https://video.twimg.com/") ? playlist : null,
+  };
+}
+
+export interface SyndicatedTweet {
+  id_str?: string;
+  text?: string;
+  user?: { screen_name?: string };
+  mediaDetails?: {
+    type?: string;
+    media_url_https?: string;
+    video_info?: { duration_millis?: number; variants?: { content_type?: string; url?: string }[] };
+  }[];
 }
 
 function stripTweetHtml(html: string): string | null {
