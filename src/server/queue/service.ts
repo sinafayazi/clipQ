@@ -61,6 +61,8 @@ export const settingsSchema = z.object({
 export interface SongOptions {
   resolve: (q: SongQuery, maxDuration: number) => Promise<SongResolved>;
   obsUrl: (channelId: number) => string;
+  /** A song's loudness, for songs `resolve` returned without one. Looked up after the song is added. */
+  loudness?: (videoId: string) => Promise<number | null>;
 }
 
 export type VoteResult =
@@ -573,10 +575,10 @@ export class QueueService extends EventEmitter<{ changed: [channelId: number] }>
     if (messageId && this.deletedMessages.has(`${channelId}:${messageId}`)) return { ok: false, reason: "moderated" };
     if (this.recentlyBanned(channelId, requester.id)) return { ok: false, reason: "moderated" };
 
-    return this.tx(channelId, () => {
-      const reason = this.checkSong(channelId, who, found.video);
+    const v = found.video;
+    const result: SubmitResult = this.tx(channelId, () => {
+      const reason = this.checkSong(channelId, who, v);
       if (reason) return fail(reason);
-      const v = found.video;
       const info = this.db
         .prepare(
           `INSERT INTO items (channel_id, queue, provider, clip_id, url, start, title, thumbnail, author, duration, media_url, loudness,
@@ -591,6 +593,21 @@ export class QueueService extends EventEmitter<{ changed: [channelId: number] }>
       if (this.currentId(channelId, "songs") === null) this.startFirstQueued(channelId, "songs");
       return { ok: true, item: this.item(channelId, id)! } as const;
     });
+    if (result.ok && v.loudness === null) void this.fillLoudness(channelId, result.item.id, v.id);
+    return result;
+  }
+
+  /**
+   * Adds the loudness of a song that was added without it, so the reply in chat didn't wait for it.
+   * Players pick it up with the next state and adjust the volume, even mid-song.
+   */
+  private async fillLoudness(channelId: number, itemId: number, videoId: string) {
+    const loudness = await this.songOpts.loudness?.(videoId).catch(() => null);
+    if (loudness === null || loudness === undefined) return;
+    // Only if it's still the same video (a viewer can swap their song meanwhile).
+    const row = this.itemRow(channelId, itemId);
+    if (!row || row.clip_id !== videoId || row.loudness !== null) return;
+    this.tx(channelId, () => this.db.prepare(`UPDATE items SET loudness = ? WHERE id = ? AND clip_id = ?`).run(loudness, itemId, videoId));
   }
 
   /** A viewer swaps one of their waiting songs for another, keeping its place in line. */
@@ -602,17 +619,19 @@ export class QueueService extends EventEmitter<{ changed: [channelId: number] }>
     if (!own()) return { ok: false, reason: "not_found" };
     const found = await this.songOpts.resolve(query, this.settings(channelId).songs.maxDuration);
     if (!found.ok) return { ok: false, reason: found.reason };
-    return this.tx(channelId, () => {
+    const v = found.video;
+    const result: SubmitResult = this.tx(channelId, () => {
       if (!own()) return { ok: false, reason: "not_found" } as const;
-      const reason = this.checkSong(channelId, { ...viewer, badges: [] }, found.video, itemId);
+      const reason = this.checkSong(channelId, { ...viewer, badges: [] }, v, itemId);
       // Access was checked when they first requested; a later badge change shouldn't block a swap.
       if (reason && reason !== "not_allowed") return { ok: false, reason } as const;
-      const v = found.video;
       this.db
         .prepare(`UPDATE items SET clip_id = ?, url = ?, start = ?, title = ?, thumbnail = ?, author = ?, duration = ?, loudness = ? WHERE id = ?`)
         .run(v.id, `https://www.youtube.com/watch?v=${v.id}`, v.start, v.title, v.thumbnail, v.author, v.duration, v.loudness, itemId);
       return { ok: true, item: this.item(channelId, itemId)! } as const;
     });
+    if (result.ok && v.loudness === null) void this.fillLoudness(channelId, itemId, v.id);
+    return result;
   }
 
   /** A viewer removes one of their waiting songs. */

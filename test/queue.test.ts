@@ -703,6 +703,25 @@ describe("Kick mods seen in chat", () => {
   });
 });
 
+describe("song loudness looked up after the reply", () => {
+  it("answers without it, then fills it in", async () => {
+    let release!: (v: number) => void;
+    const s = new QueueService(openDb(":memory:"), (ref) => resolver(ref), () => clock, {
+      resolve: async () => ({ ok: true, video: { id: "abcdefghijk", title: "t", author: null, duration: 200, thumbnail: "", start: null, loudness: null } }),
+      loudness: () => new Promise<number>((r) => (release = r)),
+      obsUrl: () => "",
+    });
+    s.upsertChannel({ id: CH, slug: "erph", displayName: "Erph", chatroomId: 555 }, CH);
+    s.updateSettings(CH, { songs: { ...s.settings(CH).songs, open: true, requestCooldown: 0 } });
+    const r = await s.requestSong(CH, { type: "search", text: "x" }, alice, null);
+    expect(r.ok).toBe(true); // replied while the loudness lookup is still pending
+    expect(s.state(CH, true).songs.current!.loudness).toBeNull();
+    release(-9);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.state(CH, true).songs.current!.loudness).toBe(-9);
+  });
+});
+
 describe("one plays at a time", () => {
   let s: QueueService;
   beforeEach(async () => {

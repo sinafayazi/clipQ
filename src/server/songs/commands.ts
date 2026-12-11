@@ -110,6 +110,7 @@ export function songCommands({ queues, bot, log, publicUrl, vote }: Deps) {
     }
     const requester = { id: msg.sender.id, username: msg.sender.username, color: msg.sender.color };
     let result;
+    const started = Date.now();
     try {
       result = await queues.requestSong(channel.id, query, requester, msg.id, msg.sender.badges);
     } catch (err) {
@@ -121,11 +122,11 @@ export function songCommands({ queues, bot, log, publicUrl, vote }: Deps) {
       const text = rejectText(result.reason, queues.settings(channel.id).songs, result.retryIn);
       // Banned viewers and deleted messages get no answer.
       if (text) void bot.say(channel.id, `${at} ${text}`, msg.id);
-      log.debug({ channel: channel.slug, user: requester.username, reason: result.reason }, "song rejected");
+      log.info({ channel: channel.slug, user: requester.username, reason: result.reason, lookupMs: Date.now() - started }, "song rejected");
       return;
     }
     const item = result.item;
-    log.info({ channel: channel.slug, user: requester.username, song: item.clipId }, "song queued");
+    log.info({ channel: channel.slug, user: requester.username, song: item.clipId, lookupMs: Date.now() - started }, "song queued");
     if (item.status === "playing") {
       void bot.say(channel.id, `${at} ${title(item)} is playing now.`, msg.id);
       return;

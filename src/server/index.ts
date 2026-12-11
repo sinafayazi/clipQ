@@ -13,7 +13,7 @@ import { QueueService } from "./queue/service.js";
 import { registerRoutes } from "./routes.js";
 import { registerSite } from "./site.js";
 import { obsUrl } from "./songs/obs.js";
-import { resolveSong } from "./songs/resolve.js";
+import { resolveSong, songLoudness } from "./songs/resolve.js";
 import { SESSION_COOKIE, Sessions, VIEWER_COOKIE, ViewerSessions } from "./sessions.js";
 import { TursoSync } from "./sync.js";
 import { createClient } from "@libsql/client";
@@ -32,7 +32,7 @@ if (config.turso) {
   sync.start();
 }
 
-const queues = new QueueService(db, resolveClip, Date.now, { resolve: resolveSong, obsUrl });
+const queues = new QueueService(db, resolveClip, Date.now, { resolve: resolveSong, obsUrl, loudness: songLoudness });
 const sessions = new Sessions(db);
 const viewers = new ViewerSessions(db);
 

@@ -91,24 +91,32 @@ export async function resolveSong(q: SongQuery, maxDuration: number): Promise<So
 }
 
 async function byId(id: string, start: number | null): Promise<SongResolved> {
-  const embed = await embeddable(id);
+  // The player endpoint knows the length; oEmbed doesn't. Both are small, so ask them together.
+  const [embed, details] = await Promise.all([embeddable(id), videoDetails(id).catch(() => null)]);
   if (embed === "missing") return { ok: false, reason: "not_found" };
   if (embed === "blocked") return { ok: false, reason: "unplayable" };
-  // The player endpoint knows the length; oEmbed doesn't. If it fails, keep the song without one.
-  const [details, page] = await Promise.all([videoDetails(id).catch(() => null), videoPage(id)]);
   if (details?.live) return { ok: false, reason: "live" };
+  // The watch page is big (~1.5 MB), so it's only waited for when the player endpoint gave no length
+  // (it often refuses Render): the length decides whether the song is accepted. Otherwise the
+  // loudness is looked up after the reply (`songLoudness`).
+  const page = details?.duration ? null : await videoPage(id);
   return {
     ok: true,
     video: {
       id,
       title: details?.title ?? embed.title,
       author: details?.author ?? embed.author,
-      duration: details?.duration ?? page.duration,
+      duration: details?.duration ?? page?.duration ?? null,
       thumbnail: thumb(id),
       start,
-      loudness: page.loudness,
+      loudness: page?.loudness ?? null,
     },
   };
+}
+
+/** A song's loudness, looked up after it was added (see `byId`). Null if YouTube didn't say. */
+export async function songLoudness(id: string): Promise<number | null> {
+  return (await videoPage(id)).loudness;
 }
 
 async function search(text: string, maxDuration: number): Promise<SongResolved> {
@@ -123,7 +131,8 @@ async function search(text: string, maxDuration: number): Promise<SongResolved> 
     }
     const embed = await embeddable(r.id);
     if (typeof embed === "string") continue;
-    return { ok: true, video: { ...r, thumbnail: thumb(r.id), start: null, loudness: (await videoPage(r.id)).loudness } };
+    // Search results carry the length; the loudness is looked up after the reply (`songLoudness`).
+    return { ok: true, video: { ...r, thumbnail: thumb(r.id), start: null, loudness: null } };
   }
   return { ok: false, reason: tooLong ? "too_long" : "unplayable" };
 }
