@@ -613,6 +613,21 @@ describe("song requests", () => {
     expect(titles().map((t) => t[0])).toEqual(["c"]);
   });
 
+  it("the streamer or a mod can change or remove anyone's waiting song, never the playing one", async () => {
+    await req("a");
+    await req("b", bob);
+    await req("c", { ...bob, id: 3, username: "cara" });
+    const [b, c] = s.state(CH, true).songs.queue;
+    expect((await s.replaceSong(CH, b!.id, null, song("z"))).ok).toBe(true);
+    const changed = s.state(CH, true).songs.queue[0]!;
+    expect([changed.clipId[0], changed.requestedBy.username]).toEqual(["z", "bob"]); // still bob's
+    expect(s.removeOwnSong(CH, c!.id, null)).toBe(true);
+    expect(titles().map((t) => t[0])).toEqual(["z"]);
+    const current = s.state(CH, true).songs.current!;
+    expect(await s.replaceSong(CH, current.id, null, song("y"))).toEqual({ ok: false, reason: "not_found" });
+    expect(s.removeOwnSong(CH, current.id, null)).toBe(false);
+  });
+
   it("!wrongsong removes the viewer's latest waiting song", async () => {
     await req("a");
     await req("b");

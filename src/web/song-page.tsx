@@ -7,7 +7,8 @@ import { AlertIcon, ExternalIcon, LogoutIcon } from "./icons";
 import "./styles.css";
 
 // The public song page, /s/<channel>: what's playing and what's next for everyone; logged-in
-// viewers also see their own songs and can request, change or remove them.
+// viewers also see their own songs and can request, change or remove them. The streamer and mods can
+// reorder, change or remove any waiting song.
 
 const POLL_MS = 5000;
 const slug = decodeURIComponent(location.pathname.split("/")[2] ?? "").toLowerCase();
@@ -171,6 +172,13 @@ function SongPage() {
                     ))}
                   </div>
                 )}
+                {data.manage && (
+                  <SongEdit
+                    title={s.title ?? "song"}
+                    onRemove={() => act(post(`${base}/songs/${s.id}/remove`))}
+                    onReplace={(query) => act(post(`${base}/songs/${s.id}/replace`, { query }))}
+                  />
+                )}
               </li>
             ))}
           </ol>
@@ -222,11 +230,20 @@ function MySong({
   onRemove: () => Promise<boolean>;
   onReplace: (query: string) => Promise<boolean>;
 }) {
-  const [changing, setChanging] = useState(false);
   return (
     <li className="my-song">
       <SongCard song={song} position={position} mine />
-      <div className="my-song-actions">
+      <SongEdit title={song.title ?? "song"} onRemove={onRemove} onReplace={onReplace} />
+    </li>
+  );
+}
+
+/** Change and Remove for a waiting song: a viewer's own, or (the streamer and mods) anyone's. */
+function SongEdit({ title, onRemove, onReplace }: { title: string; onRemove: () => Promise<boolean>; onReplace: (query: string) => Promise<boolean> }) {
+  const [changing, setChanging] = useState(false);
+  return (
+    <>
+      <div className="my-song-actions" role="group" aria-label={`Change or remove ${title}`}>
         <button type="button" className="btn btn-ghost" onClick={() => setChanging((c) => !c)} aria-expanded={changing}>
           {changing ? "Cancel" : "Change"}
         </button>
@@ -246,7 +263,7 @@ function MySong({
           }}
         />
       )}
-    </li>
+    </>
   );
 }
 

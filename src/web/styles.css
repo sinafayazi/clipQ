@@ -1686,11 +1686,16 @@ html[data-theme="songs"] .chip[aria-pressed="true"] {
   justify-content: flex-end;
 }
 
-/* Reorder buttons for the streamer and their mods, beside each waiting song. */
+/* Reorder, change and remove for the streamer and their mods, beside each waiting song. */
 .managed-song {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
+}
+
+.managed-song > .song-form {
+  flex-basis: 100%;
 }
 
 .managed-song > .song-card {

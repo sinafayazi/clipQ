@@ -383,15 +383,36 @@ export function registerRoutes(app: FastifyInstance, { queues, chat, sessions, v
     return r.ok ? { ok: true } : songFailure(reply, channelId, r.reason, r.retryIn);
   });
 
-  viewerAction("/api/s/:slug/songs/:id/replace", queryBody, async (channelId, viewer, b, p, reply) => {
+  /**
+   * Changing or removing a waiting song: viewers their own; the streamer and mods anyone's, with either
+   * login (like reordering). `run` gets null for "anyone's".
+   */
+  const songEdit = <S extends z.ZodTypeAny>(
+    path: string,
+    schema: S,
+    run: (channelId: number, owner: { id: number; username: string } | null, body: z.output<S>, itemId: number, reply: FastifyReply) => unknown,
+  ) => {
+    app.post<{ Params: { slug: string; id: string } }>(path, async (req, reply) => {
+      const c = songChannel(req.params.slug);
+      if (!c) return reply.code(404).send({ error: "not found" });
+      const manage = canManageSongs(req, c.id);
+      const viewer = viewers.viewer(req);
+      if (!manage && !viewer) return reply.code(401).send({ error: "Log in with Kick first." });
+      const body = schema.safeParse(req.body ?? undefined);
+      if (!body.success) return reply.code(400).send({ error: body.error.issues[0]?.message ?? "bad request" });
+      return run(c.id, manage ? null : viewer, body.data, Number(req.params.id), reply);
+    });
+  };
+
+  songEdit("/api/s/:slug/songs/:id/replace", queryBody, async (channelId, owner, b, itemId, reply) => {
     const q = parseSongQuery(b.query);
     if (!q) return reply.code(400).send({ error: "Paste a YouTube or Spotify link, or type the song's name." });
-    const r = await queues.replaceSong(channelId, Number(p.id), viewer, q);
+    const r = await queues.replaceSong(channelId, itemId, owner, q);
     return r.ok ? { ok: true } : songFailure(reply, channelId, r.reason);
   });
 
-  viewerAction("/api/s/:slug/songs/:id/remove", z.unknown(), (channelId, viewer, _b, p, reply) =>
-    queues.removeOwnSong(channelId, Number(p.id), viewer.id) ? { ok: true } : reply.code(404).send({ error: "That song isn't waiting any more." }),
+  songEdit("/api/s/:slug/songs/:id/remove", z.unknown(), (channelId, owner, _b, itemId, reply) =>
+    queues.removeOwnSong(channelId, itemId, owner?.id ?? null) ? { ok: true } : reply.code(404).send({ error: "That song isn't waiting any more." }),
   );
 
   // Not a viewerAction: a dashboard login is enough, without logging in on the song page too.

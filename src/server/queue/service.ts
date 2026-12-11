@@ -610,19 +610,24 @@ export class QueueService extends EventEmitter<{ changed: [channelId: number] }>
     this.tx(channelId, () => this.db.prepare(`UPDATE items SET loudness = ? WHERE id = ? AND clip_id = ?`).run(loudness, itemId, videoId));
   }
 
-  /** A viewer swaps one of their waiting songs for another, keeping its place in line. */
-  async replaceSong(channelId: number, itemId: number, viewer: { id: number; username: string }, query: SongQuery): Promise<SubmitResult> {
+  /**
+   * A viewer swaps one of their waiting songs for another, keeping its place in line. `viewer` null: the
+   * streamer or a mod, who may swap anyone's; the song stays under the viewer who asked for it.
+   */
+  async replaceSong(channelId: number, itemId: number, viewer: { id: number; username: string } | null, query: SongQuery): Promise<SubmitResult> {
     const own = () => {
       const row = this.itemRow(channelId, itemId);
-      return row && row.queue === "songs" && row.status === "queued" && row.requester_id === viewer.id ? row : null;
+      return row && row.queue === "songs" && row.status === "queued" && (viewer === null || row.requester_id === viewer.id) ? row : null;
     };
-    if (!own()) return { ok: false, reason: "not_found" };
+    const first = own();
+    if (!first) return { ok: false, reason: "not_found" };
+    const requester = { id: first.requester_id, username: first.requester_name, badges: [] };
     const found = await this.songOpts.resolve(query, this.settings(channelId).songs.maxDuration);
     if (!found.ok) return { ok: false, reason: found.reason };
     const v = found.video;
     const result: SubmitResult = this.tx(channelId, () => {
       if (!own()) return { ok: false, reason: "not_found" } as const;
-      const reason = this.checkSong(channelId, { ...viewer, badges: [] }, v, itemId);
+      const reason = this.checkSong(channelId, requester, v, itemId);
       // Access was checked when they first requested; a later badge change shouldn't block a swap.
       if (reason && reason !== "not_allowed") return { ok: false, reason } as const;
       this.db
@@ -634,9 +639,13 @@ export class QueueService extends EventEmitter<{ changed: [channelId: number] }>
     return result;
   }
 
-  /** A viewer removes one of their waiting songs. */
-  removeOwnSong(channelId: number, itemId: number, userId: number): boolean {
-    return this.tx(channelId, () => this.removeWhere(channelId, `id = ? AND queue = 'songs' AND status = 'queued' AND requester_id = ?`, itemId, userId) > 0);
+  /** A viewer removes one of their waiting songs; `userId` null: the streamer or a mod, anyone's. */
+  removeOwnSong(channelId: number, itemId: number, userId: number | null): boolean {
+    return this.tx(channelId, () =>
+      userId === null
+        ? this.removeWhere(channelId, `id = ? AND queue = 'songs' AND status = 'queued'`, itemId) > 0
+        : this.removeWhere(channelId, `id = ? AND queue = 'songs' AND status = 'queued' AND requester_id = ?`, itemId, userId) > 0,
+    );
   }
 
   /** `!sr remove <user>`: drop everything that viewer has waiting or playing in the song list. */
