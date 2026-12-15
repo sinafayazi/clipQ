@@ -1,6 +1,7 @@
 import https from "node:https";
 import type { ClipRef } from "../../shared/types.js";
 import { getJson, HttpError } from "../http-client.js";
+import { parseClipUrl } from "./parse.js";
 import { BROWSER_UA, videoPage } from "../songs/resolve.js";
 
 export interface ClipMeta {
@@ -26,7 +27,7 @@ const EMPTY: ClipMeta = { title: null, thumbnail: null, author: null, duration: 
  */
 export async function resolveClip(ref: ClipRef): Promise<Resolved> {
   try {
-    if (ref.shortLink) ref = await expandTikTok(ref);
+    if (ref.shortLink) ref = ref.provider === "instagram" ? await expandInstagram(ref) : await expandTikTok(ref);
     const meta = await RESOLVERS[ref.provider](ref);
     if (meta === "not_found" || meta === "unplayable") return { ok: false, reason: meta };
     return { ok: true, ref, meta };
@@ -257,6 +258,19 @@ async function expandTikTok(ref: ClipRef): Promise<ClipRef> {
   const id = new URL(res.url).pathname.match(/\/video\/(\d{5,25})/)?.[1];
   if (!id) throw new HttpError(404, ref.url);
   return { provider: "tiktok", id, url: `https://www.tiktok.com/video/${id}` };
+}
+
+/**
+ * An Instagram share link redirects to the reel or post, but only for clients that don't look like a
+ * browser (a browser gets a page that redirects with script), so ask without a browser's user agent.
+ */
+async function expandInstagram(ref: ClipRef): Promise<ClipRef> {
+  const res = await fetch(ref.url, { redirect: "manual", headers: { "user-agent": "clipQ" }, signal: AbortSignal.timeout(6000) });
+  await res.body?.cancel();
+  const to = res.headers.get("location");
+  const found = to ? parseClipUrl(new URL(to, ref.url).href) : null;
+  if (found?.provider !== "instagram" || found.shortLink) throw new HttpError(404, ref.url);
+  return found;
 }
 
 function oembed(url: string) {

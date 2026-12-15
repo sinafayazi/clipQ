@@ -71,6 +71,9 @@ describe("parseClipUrl", () => {
     });
     expect(ref("https://vm.tiktok.com/ZMabc123/")).toMatchObject({ provider: "tiktok", id: "ZMabc123", shortLink: true });
     expect(ref("https://www.tiktok.com/t/ZTabc123/")).toMatchObject({ provider: "tiktok", id: "ZTabc123", shortLink: true });
+    expect(ref("https://www.instagram.com/share/EG7yK04pe")).toMatchObject({ provider: "instagram", id: "EG7yK04pe", shortLink: true });
+    expect(ref("https://www.instagram.com/share/reel/BAFhSm0nC2")).toMatchObject({ provider: "instagram", id: "BAFhSm0nC2", shortLink: true });
+    expect(ref("https://www.instagram.com/share/")).toBeNull();
     expect(ref("https://www.tiktok.com/@someone")).toBeNull();
   });
 

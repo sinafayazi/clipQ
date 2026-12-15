@@ -89,7 +89,13 @@ export function parseClipUrl(raw: string): ClipRef | null {
     }
     case "instagram.com":
     case "instagr.am": {
-      // instagram.com/reel/<code>, /reels/<code>, /p/<code>, /tv/<code>, also /<user>/reel/<code>
+      // instagram.com/reel/<code>, /reels/<code>, /p/<code>, /tv/<code>, also /<user>/reel/<code>.
+      // The app's share links, instagram.com/share/<code> (also /share/reel/<code>), redirect to one.
+      if (parts[0] === "share") {
+        const code = parts[parts.length - 1];
+        if (parts.length < 2 || !code || !IG_CODE.test(code)) return null;
+        return { provider: "instagram", id: code, url: `https://www.instagram.com/${parts.join("/")}/`, shortLink: true };
+      }
       const i = parts.findIndex((p) => ["reel", "reels", "p", "tv"].includes(p));
       const id = i >= 0 ? parts[i + 1] : undefined;
       if (!id || !IG_CODE.test(id)) return null;
