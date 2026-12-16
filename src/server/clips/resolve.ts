@@ -51,6 +51,9 @@ const RESOLVERS: Record<ClipRef["provider"], (ref: ClipRef) => Promise<Result>> 
     try {
       const html = await embedPage(`https://www.instagram.com/p/${encodeURIComponent(ref.id)}/embed/`);
       if (html === null) return EMPTY;
+      // Its embed says "may be broken" for a post that can't be shown off Instagram (embedding turned
+      // off, or music it won't allow elsewhere): it would only show that message, so turn it away.
+      if (html.includes('class="EmbedBrokenMedia"')) return "unplayable";
       const found = parseInstagramEmbed(html);
       return { ...EMPTY, ...found, mediaUrl: found.mediaUrl && (await videoHost(found.mediaUrl)) };
     } catch {

@@ -104,7 +104,13 @@ export function bridgeChat(
     for (const ref of findClips(text).slice(0, MAX_LINKS_PER_MESSAGE)) {
       const result = await queues.submit(channel.id, ref, requester, msg.id, msg.sender.badges);
       if (result.ok) log.info({ channel: channel.slug, user: requester.username, clip: `${ref.provider}:${result.item.clipId}` }, "clip queued");
-      else log.debug({ channel: channel.slug, user: requester.username, url: ref.url, reason: result.reason }, "clip rejected");
+      else {
+        log.debug({ channel: channel.slug, user: requester.username, url: ref.url, reason: result.reason }, "clip rejected");
+        // Other rejections stay quiet; this one the viewer can't tell from the link.
+        if (result.reason === "unplayable" && ref.provider === "instagram") {
+          void bot.say(channel.id, `@${requester.username} that Instagram clip can't be played outside Instagram. Try another one.`, msg.id);
+        }
+      }
     }
   }
 
