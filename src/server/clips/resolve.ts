@@ -1,7 +1,7 @@
 import https from "node:https";
 import type { ClipRef } from "../../shared/types.js";
 import { getJson, HttpError } from "../http-client.js";
-import { parseClipUrl } from "./parse.js";
+import { KICK_VOD, parseClipUrl } from "./parse.js";
 import { BROWSER_UA, videoPage } from "../songs/resolve.js";
 
 export interface ClipMeta {
@@ -62,6 +62,7 @@ const RESOLVERS: Record<ClipRef["provider"], (ref: ClipRef) => Promise<Result>> 
   },
 
   async kick(ref) {
+    if (KICK_VOD.test(ref.id)) return kickVod(ref);
     const { clip } = await getJson<{ clip: KickClip | null }>(`https://kick.com/api/v2/clips/${ref.id}`);
     if (!clip) return "not_found";
     if (clip.privacy && clip.privacy !== "public") return "unplayable";
@@ -261,6 +262,45 @@ async function expandTikTok(ref: ClipRef): Promise<ClipRef> {
   const id = new URL(res.url).pathname.match(/\/video\/(\d{5,25})/)?.[1];
   if (!id) throw new HttpError(404, ref.url);
   return { provider: "tiktok", id, url: `https://www.tiktok.com/video/${id}` };
+}
+
+/**
+ * A Kick past stream. Kick's API doesn't give its video, but its page does (og:video, an HLS playlist
+ * any site may play), with the title, poster and length. Kick's Cloudflare sometimes refuses hosting
+ * IPs: then it's kept without a video, and the dashboard offers to open it on Kick.
+ */
+async function kickVod(ref: ClipRef): Promise<Result> {
+  // A plain request: Kick turns away Node when it claims to be a browser (the TLS doesn't match).
+  const res = await fetch(ref.url, { signal: AbortSignal.timeout(8000) });
+  if (res.status === 404) return "not_found";
+  if (!res.ok) return EMPTY;
+  return parseKickVodPage(await res.text());
+}
+
+export function parseKickVodPage(html: string): ClipMeta | "not_found" {
+  const meta = (p: string) => {
+    const m = html.match(new RegExp(`<meta[^>]+property="${p}"[^>]+content="([^"]*)"`));
+    return m ? decodeEntities(m[1]!) : null;
+  };
+  const video = meta("og:video");
+  if (!video?.startsWith("https://")) return "not_found";
+  // JSON-LD: "duration":"PT1M14S"
+  const d = html.match(/"duration":"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?"/);
+  const duration = d ? Number(d[1] ?? 0) * 3600 + Number(d[2] ?? 0) * 60 + Number(d[3] ?? 0) : null;
+  const title = meta("og:title");
+  return {
+    ...EMPTY,
+    // "My first stream. - Reza_Jenayat VOD on KICK"
+    title: title?.replace(/ - [^-]+ VOD on KICK$/i, "") || null,
+    author: title?.match(/ - ([^-]+) VOD on KICK$/i)?.[1] ?? null,
+    thumbnail: meta("og:image"),
+    duration: duration || null,
+    mediaUrl: video,
+  };
+}
+
+function decodeEntities(s: string): string {
+  return s.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
 }
 
 /**

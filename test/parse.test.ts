@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { findClips, parseClipUrl, parseTimestamp } from "../src/server/clips/parse.js";
-import { parseInstagramEmbed, parseTweet } from "../src/server/clips/resolve.js";
+import { parseInstagramEmbed, parseKickVodPage, parseTweet } from "../src/server/clips/resolve.js";
 import { commandsText, parseDuration } from "../src/server/bridge.js";
 import { adjust, votesText } from "../src/server/songs/commands.js";
 import { parseLength, parseLoudness } from "../src/server/songs/resolve.js";
@@ -62,6 +62,13 @@ describe("parseClipUrl", () => {
 
   it("rejects kick channels", () => {
     expect(ref("https://kick.com/erph")).toBeNull();
+  });
+
+  it("kick past streams (VODs), with a start time", () => {
+    const id = "01a2627d-7980-7942-9b67-882bd0009101";
+    expect(parseClipUrl(`https://kick.com/Reza-Jenayat/videos/${id}`)).toEqual({ provider: "kick", id, url: `https://kick.com/reza-jenayat/videos/${id}` });
+    expect(ref(`kick.com/reza-jenayat/videos/${id}?t=1m30s`)).toMatchObject({ provider: "kick", id, start: 90 });
+    expect(ref("https://kick.com/reza-jenayat/videos/not-a-video")).toBeNull();
   });
 
   it("tiktok", () => {
@@ -278,5 +285,23 @@ describe("parseTweet", () => {
     const t = parseTweet({ id_str: "1", text: "hi", user: { screen_name: "a" }, mediaDetails: [{ type: "photo", media_url_https: "https://pbs.twimg.com/media/x.jpg" }] });
     expect(t.mediaUrl).toBeNull();
     expect(t.thumbnail).toBeNull();
+  });
+});
+
+describe("parseKickVodPage", () => {
+  it("reads the video, title, channel, poster and length from the page", () => {
+    const html = `<meta property="og:title" content="My first stream. - Reza_Jenayat VOD on KICK"/><meta property="og:image" content="https://web.kick.com/api/v1/videos/x/thumbnail.jpeg"/>
+      <meta property="og:video" content="https://stream.kick.com/a/media/hls/master.m3u8"/><script>{"duration":"PT1M14S"}</script>`;
+    expect(parseKickVodPage(html)).toEqual({
+      title: "My first stream.",
+      author: "Reza_Jenayat",
+      thumbnail: "https://web.kick.com/api/v1/videos/x/thumbnail.jpeg",
+      duration: 74,
+      mediaUrl: "https://stream.kick.com/a/media/hls/master.m3u8",
+    });
+  });
+
+  it("a page without a video is not found", () => {
+    expect(parseKickVodPage("<html></html>")).toBe("not_found");
   });
 });

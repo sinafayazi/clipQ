@@ -6,6 +6,8 @@ const URL_TOKEN = /(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[^\s<>"']*)?/g
 const YT_ID = /^[A-Za-z0-9_-]{11}$/;
 const TWITCH_SLUG = /^[A-Za-z0-9_-]{3,100}$/;
 const KICK_CLIP = /clip_[0-9A-Z]{26}/;
+/** A Kick past stream (VOD) id. Clip ids start with "clip_", so the two never mix. */
+export const KICK_VOD = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DIGITS = /^\d{5,25}$/;
 const IG_CODE = /^[A-Za-z0-9_-]{5,40}$/;
 
@@ -69,6 +71,12 @@ export function parseClipUrl(raw: string): ClipRef | null {
       return { provider: "twitch", id: slug, url };
     }
     case "kick.com": {
+      // A past stream: kick.com/<channel>/videos/<uuid>, with ?t= to start partway. Its page needs the channel.
+      if (parts[1] === "videos" && parts[2]) {
+        const id = parts[2].toLowerCase();
+        if (!KICK_VOD.test(id) || !/^[\w-]+$/.test(parts[0]!)) return null;
+        return withStart({ provider: "kick", id, url: `https://kick.com/${parts[0]!.toLowerCase()}/videos/${id}` }, u);
+      }
       // kick.com/<channel>/clips/clip_XXX, kick.com/<channel>?clip=clip_XXX, kick.com/clips/clip_XXX
       const id = (u.pathname + u.search).match(KICK_CLIP)?.[0];
       if (!id) return null;

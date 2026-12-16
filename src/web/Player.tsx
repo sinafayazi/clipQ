@@ -34,8 +34,10 @@ export function Player({ item, onEnded, volume, normalize = false, onPlaying, bl
   const auto = autoplay ? "1" : "0";
   switch (item.provider) {
     case "kick":
+      // A past stream (VOD) the server couldn't get the video for can only be opened on Kick.
+      if (!item.mediaUrl && !item.clipId.startsWith("clip_")) return hidden ? null : <Fallback item={item} />;
       return item.mediaUrl ? (
-        <HlsVideo src={item.mediaUrl} onEnded={onEnded} volume={volume} normalize={normalize} {...p} />
+        <HlsVideo src={item.mediaUrl} start={item.start ?? 0} onEnded={onEnded} volume={volume} normalize={normalize} {...p} />
       ) : (
         <KickLookup item={item} onEnded={onEnded} volume={volume} normalize={normalize} {...p} />
       );
@@ -266,6 +268,7 @@ function XClip({ item, onEnded, volume, normalize, onPlaying, blocked, autoplay 
  * site, so they're fetched without saying where from), or (`file`) a plain video file from a site that allows cross-site use (Twitch's and Instagram's MP4s). */
 function HlsVideo({
   src,
+  start = 0,
   file = false,
   noReferrer = false,
   onError,
@@ -276,7 +279,7 @@ function HlsVideo({
   blocked,
   autoplay = true,
   control,
-}: { src: string; file?: boolean; noReferrer?: boolean; onError?: () => void; onEnded: () => void; volume?: number; normalize?: boolean } & PlayState) {
+}: { src: string; start?: number; file?: boolean; noReferrer?: boolean; onError?: () => void; onEnded: () => void; volume?: number; normalize?: boolean } & PlayState) {
   const ref = useRef<HTMLVideoElement>(null);
   const ended = useLatest(onEnded);
   const failed = useLatest(onError);
@@ -325,15 +328,14 @@ function HlsVideo({
     import("hls.js").then(({ default: HlsLib, FetchLoader }) => {
       if (cancelled) return;
       if (HlsLib.isSupported()) {
-        hls = new HlsLib(
-          noReferrer
-            ? {
-                enableWorker: true,
-                loader: FetchLoader,
-                fetchSetup: (ctx, init) => new Request(ctx.url, { ...init, referrerPolicy: "no-referrer" }),
-              }
-            : { enableWorker: true },
-        );
+        hls = new HlsLib({
+          enableWorker: true,
+          ...(start > 0 && { startPosition: start }),
+          ...(noReferrer && {
+            loader: FetchLoader,
+            fetchSetup: (ctx: { url: string }, init: RequestInit) => new Request(ctx.url, { ...init, referrerPolicy: "no-referrer" }),
+          }),
+        });
         hls.on(HlsLib.Events.ERROR, (_e, data) => {
           if (data.fatal) onFail();
         });
@@ -345,6 +347,7 @@ function HlsVideo({
         return;
       } else {
         video.src = src;
+        if (start > 0) video.addEventListener("loadedmetadata", () => (video.currentTime = start), { once: true });
       }
       if (autoplay) video.play().catch(() => {}); // autoplay can be refused until the page gets a click
     });
