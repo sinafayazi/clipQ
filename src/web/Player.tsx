@@ -547,6 +547,10 @@ declare global {
 }
 
 let ytReady: Promise<any> | null = null;
+
+/** Videos YouTube refused one after another, with none playing in between; see `onError`. */
+let ytFailsInRow = 0;
+const MAX_YT_SKIPS = 3;
 function loadYouTube(): Promise<any> {
   if (window.YT?.Player) return Promise.resolve(window.YT);
   ytReady ??= new Promise((resolve) => {
@@ -624,6 +628,7 @@ function YouTube({
           },
           onStateChange: (e: { data: number }) => {
             if (e.data === YT.PlayerState.PLAYING) {
+              ytFailsInRow = 0;
               // Pressing play while the other list is playing: back to pause.
               if (block.current) player.pauseVideo();
               else playing.current?.(true);
@@ -633,6 +638,16 @@ function YouTube({
               playing.current?.(false, "ended");
             }
             if (e.data === YT.PlayerState.ENDED) ended.current();
+          },
+          // YouTube won't play it here (age-restricted, the owner or label blocks embeds, blocked in
+          // this country, removed). oEmbed said it could be embedded, but only the player knows for
+          // sure. Move on instead of sitting on a black box until someone skips.
+          // If every video fails (YouTube itself is broken here), stop after a few rather than empty the list.
+          onError: (e: { data: number }) => {
+            if (++ytFailsInRow > MAX_YT_SKIPS) return;
+            console.warn(`YouTube can't play ${want.current.id} here (error ${e.data}); skipping it`);
+            playing.current?.(false, "ended");
+            ended.current();
           },
         },
       });
