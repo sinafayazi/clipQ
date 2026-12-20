@@ -19,7 +19,7 @@ const HELP_COOLDOWN_MS = 30_000;
 export function commandsText(voteSkip: number): string {
   const vote = voteSkip > 0 ? `!cvs votes to skip the clip (${voteSkip} votes).` : "";
   return (
-    `clipQ: post a clip link to queue it. ${vote} ` +
+    `clipQ: post a clip link to queue it. ${vote} !vanish clears your messages (1 minute timeout). ` +
     `Songs: !sr <link or name>, !song, !mysong, !wrongsong, !songs, !vs (vote skip). ` +
     `Mods: !cq open/close/play/pause/next/skip/prev/clear, !cq ban/unban <user>, !cq timeout <user> [10m], !cq votes <n>, ` +
     `!sr open/close/play/pause/skip/clear, !sr remove <user>, !sr move <from> <to>, !sr votes <n>, !volume <0-100>.`
@@ -115,6 +115,18 @@ export function bridgeChat(
   }
 
   /** `!cvs` (clips) or `!vs` / `!voteskip` (songs): one vote to skip what's playing. The bot answers with the count. */
+  /**
+   * `!vanish`: a viewer clears their own messages. Kick hides a viewer's messages when they're timed
+   * out, so the shortest timeout (1 minute) does it. Not for the streamer or mods (Kick won't time them out).
+   */
+  async function vanish(channelId: number, msg: ChatMessage) {
+    const b = msg.sender.badges;
+    if (b.includes("broadcaster") || b.includes("moderator")) return;
+    const error = await bot.timeout(channelId, msg.sender.id, 1, "!vanish");
+    if (error) void bot.say(channelId, `@${msg.sender.username} couldn't vanish: ${error}`, msg.id);
+    else log.info({ channel: channelId, user: msg.sender.username }, "vanished");
+  }
+
   function vote(channelId: number, msg: ChatMessage, kind: QueueKind = "clips") {
     const r = queues.voteSkip(channelId, msg.sender.id, kind);
     if (!("item" in r) || r.status === "already_voted") return;
@@ -151,6 +163,7 @@ export function bridgeChat(
   function runCommand(channelId: number, msg: ChatMessage, text: string) {
     const [cmd, arg, target, duration] = text.toLowerCase().split(/\s+/);
     if (cmd === "!cvs") return vote(channelId, msg);
+    if (cmd === "!vanish") return vanish(channelId, msg);
     if (cmd !== "!cq" && cmd !== "!clipq") return;
 
     if (arg === "commands" || arg === "help" || arg === undefined) {
