@@ -9,6 +9,8 @@ const CHAT = "https://api.kick.com/public/v1/chat";
 const BANS = "https://api.kick.com/public/v1/moderation/bans";
 const CHANNELS = "https://api.kick.com/public/v1/channels";
 export const MODERATION_SCOPE = "moderation:ban";
+const DELETE_SCOPE = "moderation:chat_message:manage";
+const NEEDS_DELETE = "clipQ can't delete messages yet: the streamer has to log in to clipQ again and allow it.";
 const MAX_TIMEOUT_MINUTES = 7 * 24 * 60;
 /** What the bot says when the streamer's login can't time people out. */
 export const NEEDS_MODERATION = "clipQ can't time people out yet: the streamer has to log in to clipQ again and allow moderation.";
@@ -30,7 +32,7 @@ interface TokenRow {
 type Login = number | typeof APP_BOT;
 const APP_BOT = "app-bot";
 /** Scopes the bot account signs in with: enough to know who it is and to time people out. */
-export const APP_BOT_SCOPES = "user:read moderation:ban";
+export const APP_BOT_SCOPES = "user:read moderation:ban moderation:chat_message:manage";
 
 export class KickBot {
   private refreshing = new Map<Login, Promise<string | null>>();
@@ -161,16 +163,24 @@ export class KickBot {
   }
 
   /**
+   * Delete one chat message (a Kick message id). Needs moderation:chat_message:manage, which logins
+   * from before `!vanish` deleted messages don't have. Returns null when done, otherwise why not.
+   */
+  deleteMessage(channelId: number, messageId: string): Promise<string | null> {
+    return this.moderateAs(channelId, "DELETE", null, `${CHAT}/${encodeURIComponent(messageId)}`);
+  }
+
+  /**
    * As the bot account when the channel wants that and one is signed in, so Kick shows the bot as the
    * one who did it (it has to be a mod there). If Kick refuses the bot, the streamer's login does it.
    */
-  private async moderateAs(channelId: number, method: "POST" | "DELETE", body: object): Promise<string | null> {
+  private async moderateAs(channelId: number, method: "POST" | "DELETE", body: object | null, url = BANS): Promise<string | null> {
     if (this.timeoutsByBot(channelId) && this.appBot() !== null) {
-      const error = await this.moderate(APP_BOT, method, body);
+      const error = await this.moderate(APP_BOT, method, body, url);
       if (error === null) return null;
       this.log.warn(`bot: the bot account couldn't do it in channel ${channelId} (${error}); using the streamer's login`);
     }
-    return this.moderate(channelId, method, body);
+    return this.moderate(channelId, method, body, url);
   }
 
   /** A Kick user's id from their name, through their channel (a channel's slug is its owner's name). */
@@ -193,14 +203,14 @@ export class KickBot {
     }
   }
 
-  private async moderate(login: Login, method: "POST" | "DELETE", body: object): Promise<string | null> {
+  private async moderate(login: Login, method: "POST" | "DELETE", body: object | null, url = BANS): Promise<string | null> {
     if (!this.oauth) return "Kick login isn't configured.";
     if (login !== APP_BOT && !this.linked(login)) return NEEDS_MODERATION;
     const call = (token: string) =>
-      fetch(BANS, {
+      fetch(url, {
         method,
         headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify(body),
+        body: body === null ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(10_000),
       });
     try {
@@ -215,7 +225,13 @@ export class KickBot {
       }
       if (res.ok) return null;
       const text = (await res.text()).slice(0, 300);
-      this.log.warn(`bot: Kick refused ${method === "POST" ? "the timeout" : "the untimeout"} (${res.status}): ${text}`);
+      const what = url !== BANS ? "deleting a message" : method === "POST" ? "the timeout" : "the untimeout";
+      this.log.warn(`bot: Kick refused ${what} (${res.status}): ${text}`);
+      // A login from before clipQ could delete messages.
+      if (url !== BANS && login !== APP_BOT && (res.status === 401 || res.status === 403)) {
+        const scopes = await this.scopes(login);
+        if (scopes !== null && !scopes.split(/\s+/).includes(DELETE_SCOPE)) return NEEDS_DELETE;
+      }
       // Usually a login from before clipQ asked for moderation.
       if (login !== APP_BOT && (res.status === 401 || res.status === 403) && (await this.canModerate(login)) === false) return NEEDS_MODERATION;
       const message = /"message"\s*:\s*"([^"]*)"/.exec(text)?.[1];

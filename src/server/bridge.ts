@@ -10,6 +10,9 @@ import { adjust, songCommands, votesText } from "./songs/commands.js";
 /** Most links taken from one message; the per-user limit usually cuts it lower. */
 const MAX_LINKS_PER_MESSAGE = 5;
 const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
+/** `!vanish` for mods deletes this many of their latest messages, from at most this long ago. */
+const VANISH_MESSAGES = 10;
+const VANISH_WINDOW_MS = 30 * 60 * 1000;
 /** Votes arriving within this window get one reply with the latest count, not one reply each. */
 const VOTE_REPLY_DELAY_MS = 2500;
 /** `!cq commands` answers at most this often per channel, so viewers can't make the bot spam. */
@@ -46,6 +49,17 @@ export function bridgeChat(
   superUsers: ReadonlySet<string> = new Set(),
 ) {
   const voteReply = new Map<string, { timer: NodeJS.Timeout; text: string }>();
+  /** Each chatter's latest message ids per channel ("<channel>:<user>"), newest last, for `!vanish`. */
+  const recent = new Map<string, { id: string; at: number }[]>();
+  const remember = (channelId: number, msg: ChatMessage) => {
+    const key = `${channelId}:${msg.sender.id}`;
+    const now = Date.now();
+    const list = (recent.get(key) ?? []).filter((m) => now - m.at < VANISH_WINDOW_MS);
+    list.push({ id: msg.id, at: now });
+    recent.set(key, list.slice(-VANISH_MESSAGES));
+    // Forget quiet chatters now and then, so the map doesn't grow for good.
+    if (recent.size > 5000) for (const [k, v] of recent) if (now - v[v.length - 1]!.at > VANISH_WINDOW_MS) recent.delete(k);
+  };
   const lastHelp = new Map<number, number>();
   const rewards = channelRewards({ queues, bot, log, superUsers });
   const songs = songCommands({ queues, bot, log, publicUrl, vote: (id, msg) => vote(id, msg, "songs") });
@@ -93,6 +107,7 @@ export function bridgeChat(
       ? { ...raw, sender: { ...raw.sender, badges: [...raw.sender.badges, "broadcaster"] } }
       : raw;
 
+    remember(channel.id, msg);
     const text = msg.content.trim();
     if (text.startsWith("!")) {
       if (!songs(channel, msg, text)) runCommand(channel.id, msg, text);
@@ -117,11 +132,21 @@ export function bridgeChat(
   /** `!cvs` (clips) or `!vs` / `!voteskip` (songs): one vote to skip what's playing. The bot answers with the count. */
   /**
    * `!vanish`: a viewer clears their own messages. Kick hides a viewer's messages when they're timed
-   * out, so the shortest timeout (1 minute) does it. Not for the streamer or mods (Kick won't time them out).
+   * out, so the shortest timeout (1 minute) does it. Kick won't time out the streamer or mods: for them
+   * their latest messages (and the `!vanish`) are deleted one by one instead.
    */
   async function vanish(channelId: number, msg: ChatMessage) {
     const b = msg.sender.badges;
-    if (b.includes("broadcaster") || b.includes("moderator")) return;
+    if (b.includes("broadcaster") || b.includes("moderator")) {
+      const key = `${channelId}:${msg.sender.id}`;
+      const ids = (recent.get(key) ?? []).map((m) => m.id);
+      recent.delete(key);
+      let error: string | null = null;
+      for (const id of ids.reverse()) error = (await bot.deleteMessage(channelId, id)) ?? error;
+      if (error) void bot.say(channelId, `@${msg.sender.username} couldn't vanish: ${error}`);
+      else log.info({ channel: channelId, user: msg.sender.username, messages: ids.length }, "vanished (messages deleted)");
+      return;
+    }
     const error = await bot.timeout(channelId, msg.sender.id, 1, "!vanish");
     if (error) void bot.say(channelId, `@${msg.sender.username} couldn't vanish: ${error}`, msg.id);
     else log.info({ channel: channelId, user: msg.sender.username }, "vanished");
