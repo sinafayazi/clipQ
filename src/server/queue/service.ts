@@ -41,6 +41,7 @@ export const rewardSettingsSchema = z.object({
   timeout: rewardTitle,
   untimeout: rewardTitle,
   timeoutMinutes: z.number().int().min(1).max(7 * 24 * 60),
+  timeoutsByBot: z.boolean(),
 });
 
 export const settingsSchema = z.object({
@@ -348,6 +349,7 @@ export class QueueService extends EventEmitter<{ changed: [channelId: number] }>
       editors: this.editors(channelId),
       skipVotes: clips.current ? this.voteCount(channelId, "clips", clips.current.id) : 0,
       botLinked: this.db.prepare(`SELECT 1 FROM bot_tokens WHERE id = ?`).get(channelId) !== undefined,
+      appBot: (this.db.prepare(`SELECT username FROM app_bot WHERE id = 1`).get() as { username: string } | undefined)?.username ?? null,
       songs: {
         ...songs,
         skipVotes: songs.current ? this.voteCount(channelId, "songs", songs.current.id) : 0,

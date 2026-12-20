@@ -26,14 +26,38 @@ interface TokenRow {
   expires_at: number;
 }
 
+/** Whose login a call uses: a channel's streamer, or clipQ's own bot account (`APP_BOT`). */
+type Login = number | typeof APP_BOT;
+const APP_BOT = "app-bot";
+/** Scopes the bot account signs in with: enough to know who it is and to time people out. */
+export const APP_BOT_SCOPES = "user:read moderation:ban";
+
 export class KickBot {
-  private refreshing = new Map<number, Promise<string | null>>();
+  private refreshing = new Map<Login, Promise<string | null>>();
+  /** Does this channel want timeouts done as the bot account? Set once the settings exist. */
+  timeoutsByBot: (channelId: number) => boolean = () => false;
 
   constructor(
     private readonly db: Db,
     private readonly oauth: OAuthConfig | null,
     private readonly log: Log,
   ) {}
+
+  /** clipQ's bot account, signed in by a clipQ admin. Replaces the one before. */
+  saveAppBot(user: { userId: number; username: string }, t: Tokens) {
+    this.db
+      .prepare(
+        `INSERT INTO app_bot (id, user_id, username, access_token, refresh_token, expires_at) VALUES (1, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, username = excluded.username, access_token = excluded.access_token,
+           refresh_token = excluded.refresh_token, expires_at = excluded.expires_at`,
+      )
+      .run(user.userId, user.username, t.accessToken, t.refreshToken, t.expiresAt);
+  }
+
+  /** The bot account's name, if one is signed in. */
+  appBot(): string | null {
+    return (this.db.prepare(`SELECT username FROM app_bot WHERE id = 1`).get() as { username: string } | undefined)?.username ?? null;
+  }
 
   saveTokens(channelId: number, t: Tokens) {
     this.db
@@ -128,12 +152,25 @@ export class KickBot {
    */
   timeout(channelId: number, userId: number, minutes: number, reason: string): Promise<string | null> {
     const duration = Math.min(MAX_TIMEOUT_MINUTES, Math.max(1, Math.round(minutes)));
-    return this.moderate(channelId, "POST", { broadcaster_user_id: channelId, user_id: userId, duration, reason: reason.slice(0, 100) });
+    return this.moderateAs(channelId, "POST", { broadcaster_user_id: channelId, user_id: userId, duration, reason: reason.slice(0, 100) });
   }
 
   /** Lift a viewer's timeout (or ban: callers make sure it's a timeout). Returns null when done, otherwise why not. */
   untimeout(channelId: number, userId: number): Promise<string | null> {
-    return this.moderate(channelId, "DELETE", { broadcaster_user_id: channelId, user_id: userId });
+    return this.moderateAs(channelId, "DELETE", { broadcaster_user_id: channelId, user_id: userId });
+  }
+
+  /**
+   * As the bot account when the channel wants that and one is signed in, so Kick shows the bot as the
+   * one who did it (it has to be a mod there). If Kick refuses the bot, the streamer's login does it.
+   */
+  private async moderateAs(channelId: number, method: "POST" | "DELETE", body: object): Promise<string | null> {
+    if (this.timeoutsByBot(channelId) && this.appBot() !== null) {
+      const error = await this.moderate(APP_BOT, method, body);
+      if (error === null) return null;
+      this.log.warn(`bot: the bot account couldn't do it in channel ${channelId} (${error}); using the streamer's login`);
+    }
+    return this.moderate(channelId, method, body);
   }
 
   /** A Kick user's id from their name, through their channel (a channel's slug is its owner's name). */
@@ -156,8 +193,9 @@ export class KickBot {
     }
   }
 
-  private async moderate(channelId: number, method: "POST" | "DELETE", body: object): Promise<string | null> {
-    if (!this.linked(channelId)) return this.oauth ? NEEDS_MODERATION : "Kick login isn't configured.";
+  private async moderate(login: Login, method: "POST" | "DELETE", body: object): Promise<string | null> {
+    if (!this.oauth) return "Kick login isn't configured.";
+    if (login !== APP_BOT && !this.linked(login)) return NEEDS_MODERATION;
     const call = (token: string) =>
       fetch(BANS, {
         method,
@@ -166,19 +204,20 @@ export class KickBot {
         signal: AbortSignal.timeout(10_000),
       });
     try {
-      let token = await this.token(channelId, false);
-      if (!token) return NEEDS_MODERATION;
+      const lost = login === APP_BOT ? "The bot account's login expired." : NEEDS_MODERATION;
+      let token = await this.token(login, false);
+      if (!token) return lost;
       let res = await call(token);
       if (res.status === 401) {
-        token = await this.token(channelId, true);
-        if (!token) return NEEDS_MODERATION;
+        token = await this.token(login, true);
+        if (!token) return lost;
         res = await call(token);
       }
       if (res.ok) return null;
       const text = (await res.text()).slice(0, 300);
       this.log.warn(`bot: Kick refused ${method === "POST" ? "the timeout" : "the untimeout"} (${res.status}): ${text}`);
       // Usually a login from before clipQ asked for moderation.
-      if ((res.status === 401 || res.status === 403) && (await this.canModerate(channelId)) === false) return NEEDS_MODERATION;
+      if (login !== APP_BOT && (res.status === 401 || res.status === 403) && (await this.canModerate(login)) === false) return NEEDS_MODERATION;
       const message = /"message"\s*:\s*"([^"]*)"/.exec(text)?.[1];
       return `Kick refused it (${res.status}${message ? `: ${message}` : ""}).`;
     } catch (err) {
@@ -197,33 +236,43 @@ export class KickBot {
   }
 
   /** A usable access token, refreshed when it's (nearly) expired or `force`d. One refresh at a time. */
-  private async token(channelId: number, force: boolean): Promise<string | null> {
-    const row = this.row(channelId);
+  private async token(login: Login, force: boolean): Promise<string | null> {
+    const row = this.row(login);
     if (!row || !this.oauth) return null;
     if (!force && row.expires_at - REFRESH_EARLY_MS > Date.now()) return row.access_token;
 
-    let pending = this.refreshing.get(channelId);
+    let pending = this.refreshing.get(login);
     if (!pending) {
       const oauth = this.oauth;
       pending = refreshTokens(oauth, row.refresh_token)
         .then((t) => {
-          this.saveTokens(channelId, t);
+          if (login === APP_BOT) {
+            this.db
+              .prepare(`UPDATE app_bot SET access_token = ?, refresh_token = ?, expires_at = ? WHERE id = 1`)
+              .run(t.accessToken, t.refreshToken, t.expiresAt);
+          } else this.saveTokens(login, t);
           return t.accessToken;
         })
         .catch((err) => {
-          // Usually a revoked or expired refresh token: the streamer has to log in again.
-          this.log.warn(`bot: token refresh failed for channel ${channelId}: ${String(err)}`);
-          if (/\b(400|401)\b/.test(String(err))) this.db.prepare(`DELETE FROM bot_tokens WHERE id = ?`).run(channelId);
+          // Usually a revoked or expired refresh token: the streamer (or the bot account) has to log in again.
+          this.log.warn(`bot: token refresh failed for ${login === APP_BOT ? "the bot account" : `channel ${login}`}: ${String(err)}`);
+          if (/\b(400|401)\b/.test(String(err))) {
+            if (login === APP_BOT) this.db.prepare(`DELETE FROM app_bot WHERE id = 1`).run();
+            else this.db.prepare(`DELETE FROM bot_tokens WHERE id = ?`).run(login);
+          }
           return null;
         })
-        .finally(() => this.refreshing.delete(channelId));
-      this.refreshing.set(channelId, pending);
+        .finally(() => this.refreshing.delete(login));
+      this.refreshing.set(login, pending);
     }
     return pending;
   }
 
-  private row(channelId: number) {
-    return this.db.prepare(`SELECT access_token, refresh_token, expires_at FROM bot_tokens WHERE id = ?`).get(channelId) as
+  private row(login: Login) {
+    if (login === APP_BOT) {
+      return this.db.prepare(`SELECT access_token, refresh_token, expires_at FROM app_bot WHERE id = 1`).get() as TokenRow | undefined;
+    }
+    return this.db.prepare(`SELECT access_token, refresh_token, expires_at FROM bot_tokens WHERE id = ?`).get(login) as
       | TokenRow
       | undefined;
   }

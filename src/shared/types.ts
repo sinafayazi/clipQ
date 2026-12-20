@@ -86,6 +86,11 @@ export interface RewardSettings {
   untimeout: string;
   /** How long the timeout reward lasts. Kick allows 1 minute to 7 days. */
   timeoutMinutes: number;
+  /**
+   * Timeouts (rewards and `!vanish`) done as clipQ's bot account, which must be a mod in the channel,
+   * instead of as the streamer. Falls back to the streamer when the bot can't.
+   */
+  timeoutsByBot: boolean;
 }
 
 export const DEFAULT_REWARD_SETTINGS: RewardSettings = {
@@ -94,6 +99,7 @@ export const DEFAULT_REWARD_SETTINGS: RewardSettings = {
   timeout: "Timeout 10 min",
   untimeout: "UnTimeout",
   timeoutMinutes: 10,
+  timeoutsByBot: false,
 };
 
 export const DEFAULT_SONG_SETTINGS: SongSettings = {
@@ -173,6 +179,8 @@ export interface QueueState {
   skipVotes: number;
   /** clipQ's bot can reply in this channel's chat (the streamer granted chat:write). */
   botLinked: boolean;
+  /** clipQ's own bot account, if a clipQ admin signed it in (for timeouts done as the bot). */
+  appBot: string | null;
   /**
    * Whether a player says the current clip / song is playing (not paused). Only one plays at a time:
    * the other can't be started until this one is paused or done.

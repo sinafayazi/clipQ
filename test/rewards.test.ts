@@ -16,7 +16,7 @@ let rewards: ReturnType<typeof channelRewards>;
 beforeEach(() => {
   q = new QueueService(openDb(":memory:"), async () => ({ ok: false, reason: "not_found" }) as never);
   q.upsertChannel(channel, CH);
-  q.updateSettings(CH, { rewards: { songToTop: "ping", timeout: "Timeout", untimeout: "Untimeout", timeoutMinutes: 10 } });
+  q.updateSettings(CH, { rewards: { songToTop: "ping", timeout: "Timeout", untimeout: "Untimeout", timeoutMinutes: 10, timeoutsByBot: false } });
   calls = [];
   said = [];
   kickError = null;

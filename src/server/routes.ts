@@ -6,7 +6,7 @@ import type { DashboardUser, ServerMessage } from "../shared/types.js";
 import { config } from "./config.js";
 import { originAllowed } from "./origin.js";
 import { fetchSubscriberBadges, lookupChannel } from "./kick/api.js";
-import type { KickBot } from "./kick/bot.js";
+import { APP_BOT_SCOPES, type KickBot } from "./kick/bot.js";
 import type { KickChat } from "./kick/chat.js";
 import { authorizeUrl, createPkce, exchangeCode, fetchMe, fetchUser, VIEWER_SCOPES } from "./kick/oauth.js";
 import {
@@ -55,7 +55,7 @@ export function registerRoutes(app: FastifyInstance, { queues, chat, sessions, v
   app.get("/api/config", async () => ({ oauth: !!config.oauth, devLogin: config.devLogin }));
 
   /** Start Kick's OAuth flow. The cookie remembers the PKCE verifier and where to land afterwards. */
-  function startOAuth(reply: FastifyReply, mode: "streamer" | "viewer", slug = "") {
+  function startOAuth(reply: FastifyReply, mode: "streamer" | "viewer" | "bot", slug = "") {
     const oauth = config.oauth!;
     const { verifier, challenge, state } = createPkce();
     reply.setCookie(PKCE_COOKIE, [state, verifier, mode, slug].join("."), {
@@ -65,12 +65,29 @@ export function registerRoutes(app: FastifyInstance, { queues, chat, sessions, v
       secure: config.secureCookies,
       maxAge: 600,
     });
-    return reply.redirect(authorizeUrl(oauth, challenge, state, mode === "viewer" ? VIEWER_SCOPES : undefined));
+    const scope = mode === "viewer" ? VIEWER_SCOPES : mode === "bot" ? APP_BOT_SCOPES : undefined;
+    return reply.redirect(authorizeUrl(oauth, challenge, state, scope));
   }
 
   app.get("/auth/login", async (_req, reply) => {
     if (!config.oauth) return reply.code(503).send("Kick login is not configured (KICK_CLIENT_ID).");
     return startOAuth(reply, "streamer");
+  });
+
+  /** Is this dashboard login a clipQ admin (SUPER_USERS)? Old sessions have no username: their channel's name counts. */
+  const isAdmin = (req: FastifyRequest) => {
+    const s = sessions.get(req);
+    if (!s) return false;
+    const name = s.username ?? queues.channel(s.channelId)?.slug ?? "";
+    return config.superUsers.has(name.toLowerCase());
+  };
+
+  // A clipQ admin signs in clipQ's bot account, for timeouts done as the bot. Sign in to Kick as the
+  // bot first (clipQ's own login stays yours), then open this page.
+  app.get("/auth/bot", async (req, reply) => {
+    if (!config.oauth) return reply.code(503).send("Kick login is not configured (KICK_CLIENT_ID).");
+    if (!isAdmin(req)) return reply.code(403).send("Only a clipQ admin can sign in the bot account. Log in to clipQ first.");
+    return startOAuth(reply, "bot");
   });
 
   // Viewers log in from a song page to see and change their own songs.
@@ -100,6 +117,21 @@ export function registerRoutes(app: FastifyInstance, { queues, chat, sessions, v
     reply.clearCookie(PKCE_COOKIE, { path: "/auth" });
     if (req.query.error) return fail(req.query.error);
     if (!req.query.code || !state || !verifier || req.query.state !== state) return fail("Login expired, try again");
+
+    if (mode === "bot") {
+      if (!isAdmin(req)) return fail("Only a clipQ admin can sign in the bot account");
+      try {
+        const tokens = await exchangeCode(config.oauth, req.query.code, verifier);
+        // fetchUser needs only user:read (fetchMe also reads the channel, which the bot isn't asked for).
+        const me = await fetchUser(tokens.accessToken);
+        bot.saveAppBot({ userId: me.id, username: me.username }, tokens);
+        req.log.info({ bot: me.username }, "bot account signed in");
+        return reply.redirect(`/app/?bot=${encodeURIComponent(me.username)}`);
+      } catch (err) {
+        req.log.error({ err }, "bot oauth callback failed");
+        return fail("Kick login failed");
+      }
+    }
 
     if (mode === "viewer") {
       try {

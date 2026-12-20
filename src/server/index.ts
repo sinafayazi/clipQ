@@ -62,6 +62,7 @@ app.addHook("onRequest", async (req, reply) => {
 const chat = new KickChat({ ...config.pusher, log: { info: (m) => app.log.info(m), warn: (m) => app.log.warn(m) } });
 
 const bot = new KickBot(db, config.oauth, { info: (m) => app.log.info(m), warn: (m) => app.log.warn(m) });
+bot.timeoutsByBot = (id) => queues.settings(id).rewards.timeoutsByBot;
 
 bridgeChat(chat, queues, bot, app.log, config.publicUrl, config.superUsers);
 registerRoutes(app, { queues, chat, sessions, viewers, bot });

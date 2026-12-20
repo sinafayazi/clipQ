@@ -167,6 +167,22 @@ export function SettingsDialog({
             : "The clipQ bot can't reply in your chat yet: log out and log in again, and allow sending chat messages."}
         </p>
         <BotTest />
+        <label className="switch settings-switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={settings.rewards.timeoutsByBot}
+            disabled={!state.appBot && !settings.rewards.timeoutsByBot}
+            onChange={(e) => run(api.settings({ rewards: { timeoutsByBot: e.target.checked } }))}
+          />
+          <span className="switch-ui" />
+          Timeouts by the bot
+        </label>
+        <p className="settings-hint">
+          {state.appBot
+            ? `Timeout rewards and !vanish are done as ${state.appBot} instead of as you, so Kick shows the bot. Make ${state.appBot} a mod in your chat first (/mod ${state.appBot}). If it can't, clipQ uses your login.`
+            : "Off: timeouts are done with your login. The clipQ bot account isn't signed in yet, so this can't be turned on."}
+        </p>
       </section>
 
       <section className="settings-section" aria-labelledby="bans-title">

@@ -180,6 +180,26 @@ const MIGRATIONS = [
     INSERT INTO sync_deletes VALUES ((SELECT seq FROM sync_clock), 'kick_mods', OLD.id);
   END;
   `,
+  // clipQ's own bot account (one for every channel), signed in by a clipQ admin, so timeouts can be
+  // done as the bot (a mod in the channel) instead of as the streamer, where the channel asks for it.
+  `
+  CREATE TABLE app_bot (
+    id             INTEGER PRIMARY KEY CHECK (id = 1),
+    user_id        INTEGER NOT NULL,
+    username       TEXT NOT NULL,
+    access_token   TEXT NOT NULL,
+    refresh_token  TEXT NOT NULL,
+    expires_at     INTEGER NOT NULL,     -- ms
+    rev            INTEGER NOT NULL DEFAULT 1
+  );
+
+  ${revTriggers("app_bot")}
+
+  CREATE TRIGGER app_bot_tombstone AFTER DELETE ON app_bot BEGIN
+    UPDATE sync_clock SET seq = seq + 1;
+    INSERT INTO sync_deletes VALUES ((SELECT seq FROM sync_clock), 'app_bot', OLD.id);
+  END;
+  `,
 ];
 
 function revTriggers(table: string) {

@@ -505,7 +505,7 @@ describe("song requests", () => {
     expect(fresh.settings(1).songs).toEqual({
       open: false, maxSize: 50, perUserLimit: 2, maxDuration: 600, voteSkip: 10, requestCooldown: 120, access: ["everyone"], player: "dashboard",
     });
-    expect(fresh.settings(1).rewards).toEqual({ songToTop: "TopMySong", timeout: "Timeout 10 min", untimeout: "UnTimeout", timeoutMinutes: 10 });
+    expect(fresh.settings(1).rewards).toEqual({ songToTop: "TopMySong", timeout: "Timeout 10 min", untimeout: "UnTimeout", timeoutMinutes: 10, timeoutsByBot: false });
     // One volume and one normalize switch for clips and songs.
     expect(fresh.settings(1)).toMatchObject({ volume: 60, normalize: true });
   });
