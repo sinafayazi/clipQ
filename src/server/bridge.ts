@@ -13,6 +13,8 @@ const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 /** `!vanish` for mods deletes this many of their latest messages, from at most this long ago. */
 const VANISH_MESSAGES = 10;
 const VANISH_WINDOW_MS = 30 * 60 * 1000;
+/** Kick's shortest timeout is a minute; `!vanish` lifts it after this, so the viewer can chat again soon. */
+const VANISH_LIFT_MS = 5000;
 /** Votes arriving within this window get one reply with the latest count, not one reply each. */
 const VOTE_REPLY_DELAY_MS = 2500;
 /** `!cq commands` answers at most this often per channel, so viewers can't make the bot spam. */
@@ -148,8 +150,15 @@ export function bridgeChat(
       return;
     }
     const error = await bot.timeout(channelId, msg.sender.id, 1, "!vanish");
-    if (error) void bot.say(channelId, `@${msg.sender.username} couldn't vanish: ${error}`, msg.id);
-    else log.info({ channel: channelId, user: msg.sender.username }, "vanished");
+    if (error) {
+      void bot.say(channelId, `@${msg.sender.username} couldn't vanish: ${error}`, msg.id);
+      return;
+    }
+    log.info({ channel: channelId, user: msg.sender.username }, "vanished");
+    // The timeout already hid their messages; a restart in between just leaves the full minute.
+    setTimeout(() => {
+      bot.untimeout(channelId, msg.sender.id).then((e) => e && log.warn({ channel: channelId, user: msg.sender.username, error: e }, "couldn't lift the !vanish timeout"));
+    }, VANISH_LIFT_MS).unref();
   }
 
   function vote(channelId: number, msg: ChatMessage, kind: QueueKind = "clips") {
