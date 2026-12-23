@@ -679,7 +679,6 @@ describe("dashboard access", () => {
 
   it("the owner always controls their channel; others only while on the access list", () => {
     expect(q.canControl(CH, owner)).toBe("owner");
-    expect(q.canControl(CH, { userId: null, username: null })).toBe("owner"); // sessions from before mods existed
     expect(q.canControl(CH, mod)).toBeNull();
     expect(q.addEditor(CH, "@ModGuy")).toBe(true);
     expect(q.state(CH, true).editors).toEqual(["modguy"]);

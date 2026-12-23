@@ -254,7 +254,7 @@ export interface PlayerControl {
 
 /** Who is logged in to the dashboard, and which channels they can switch between. */
 export interface DashboardUser {
-  username: string | null;
+  username: string;
   /** Their role in the channel they're looking at. Only the owner manages the access list. */
   role: "owner" | "editor";
   channels: (ChannelInfo & { role: "owner" | "editor" })[];

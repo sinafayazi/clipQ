@@ -55,4 +55,12 @@ describe("dashboard logins", () => {
     expect(set).toEqual([]);
     expect(sessions.get(req)).toBeNull();
   });
+
+  it("a login from before they recorded who it is has to log in again", () => {
+    const { db, sessions, req } = setup();
+    expect(sessions.get(req)).toMatchObject({ channelId: 1, userId: 1, username: "erph" });
+    db.prepare(`UPDATE sessions SET user_id = NULL, username = NULL`).run();
+    expect(sessions.get(req)).toBeNull();
+    expect(sessions.channelId(req)).toBeNull();
+  });
 });

@@ -74,13 +74,8 @@ export function registerRoutes(app: FastifyInstance, { queues, chat, sessions, v
     return startOAuth(reply, "streamer");
   });
 
-  /** Is this dashboard login a clipQ admin (SUPER_USERS)? Old sessions have no username: their channel's name counts. */
-  const isAdmin = (req: FastifyRequest) => {
-    const s = sessions.get(req);
-    if (!s) return false;
-    const name = s.username ?? queues.channel(s.channelId)?.slug ?? "";
-    return config.superUsers.has(name.toLowerCase());
-  };
+  /** Is this dashboard login a clipQ admin (SUPER_USERS)? */
+  const isAdmin = (req: FastifyRequest) => config.superUsers.has(sessions.get(req)?.username.toLowerCase() ?? "");
 
   // A clipQ admin signs in clipQ's bot account, for timeouts done as the bot. Sign in to Kick as the
   // bot first (clipQ's own login stays yours), then open this page.
@@ -382,9 +377,9 @@ export function registerRoutes(app: FastifyInstance, { queues, chat, sessions, v
    * Kick on the song page, or the dashboard's.
    */
   const canManageSongs = (req: FastifyRequest, channelId: number) => {
-    const may = (who: { userId: number | null; username: string | null }) =>
-      (who.username !== null && config.superUsers.has(who.username.toLowerCase())) ||
-      (who.userId !== null && queues.isKickMod(channelId, who.userId)) ||
+    const may = (who: { userId: number; username: string }) =>
+      config.superUsers.has(who.username.toLowerCase()) ||
+      queues.isKickMod(channelId, who.userId) ||
       queues.canControl(channelId, who) !== null;
     const viewer = viewers.viewer(req);
     const session = sessions.get(req);

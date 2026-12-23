@@ -27,9 +27,9 @@ function renew(db: Db, table: "sessions" | "viewer_sessions", cookie: string, re
 export interface Session {
   id: string;
   channelId: number;
-  /** Kick user. Null for sessions from before mods could log in: those are always the owner's. */
-  userId: number | null;
-  username: string | null;
+  /** Kick user. */
+  userId: number;
+  username: string;
 }
 
 export class Sessions {
@@ -57,6 +57,8 @@ export class Sessions {
       | { channel_id: number; expires_at: number; user_id: number | null; username: string | null }
       | undefined;
     if (!row || row.expires_at < Date.now()) return null;
+    // From before logins recorded who they are: that can't be checked, so they log in again.
+    if (row.user_id === null || row.username === null) return null;
     return { id, channelId: row.channel_id, userId: row.user_id, username: row.username };
   }
 
