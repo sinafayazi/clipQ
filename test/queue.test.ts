@@ -503,7 +503,7 @@ describe("song requests", () => {
     const fresh = new QueueService(openDb(":memory:"), resolver);
     fresh.upsertChannel({ id: 1, slug: "a", displayName: "A", chatroomId: 1 }, 1);
     expect(fresh.settings(1).songs).toEqual({
-      open: false, maxSize: 50, perUserLimit: 2, maxDuration: 600, voteSkip: 10, requestCooldown: 120, access: ["everyone"], player: "dashboard",
+      open: false, maxSize: 50, perUserLimit: 3, maxDuration: 600, voteSkip: 10, requestCooldown: 120, access: ["everyone"], player: "dashboard",
     });
     expect(fresh.settings(1).rewards).toEqual({ songToTop: "TopMySong", timeout: "Timeout 10 min", untimeout: "UnTimeout", timeoutMinutes: 10, timeoutsByBot: false });
     // One volume and one normalize switch for clips and songs.
@@ -552,7 +552,8 @@ describe("song requests", () => {
     await req("a");
     expect(await req("a", bob)).toEqual({ ok: false, reason: "duplicate" }); // a is playing
     await req("b");
-    await req("c"); // alice: a playing, b and c waiting (the default limit is 2)
+    await req("c");
+    await req("c1"); // alice: a playing, b, c and c1 waiting (the default limit is 3)
     expect(await req("c2")).toEqual({ ok: false, reason: "user_limit" });
     expect(await req("long:900", bob)).toEqual({ ok: false, reason: "too_long" });
     expect(await req("missing", bob)).toEqual({ ok: false, reason: "not_found" });

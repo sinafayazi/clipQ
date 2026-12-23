@@ -105,7 +105,7 @@ export const DEFAULT_REWARD_SETTINGS: RewardSettings = {
 export const DEFAULT_SONG_SETTINGS: SongSettings = {
   open: false,
   maxSize: 50,
-  perUserLimit: 2,
+  perUserLimit: 3,
   maxDuration: 600,
   voteSkip: 10,
   requestCooldown: 120,
