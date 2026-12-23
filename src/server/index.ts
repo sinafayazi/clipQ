@@ -61,6 +61,7 @@ app.addHook("onRequest", async (req, reply) => {
 
 const chat = new KickChat({ ...config.pusher, log: { info: (m) => app.log.info(m), warn: (m) => app.log.warn(m) } });
 
+queues.superUsers = config.superUsers;
 const bot = new KickBot(db, config.oauth, { info: (m) => app.log.info(m), warn: (m) => app.log.warn(m) });
 bot.timeoutsByBot = (id) => queues.settings(id).rewards.timeoutsByBot;
 

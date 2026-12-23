@@ -199,6 +199,9 @@ export class QueueService extends EventEmitter<{ changed: [channelId: number] }>
   private controls = new Map<number, PlayerControl>();
   private controlSeq = 0;
 
+  /** clipQ admins (lowercase Kick names): they control every channel's dashboard as a mod would. */
+  superUsers: ReadonlySet<string> = new Set();
+
   constructor(
     private readonly db: Db,
     private readonly resolve: (ref: ClipRef) => Promise<Resolved>,
@@ -276,6 +279,7 @@ export class QueueService extends EventEmitter<{ changed: [channelId: number] }>
     // Sessions from before mods existed have no user: only the owner could create them.
     if (user.userId === null || user.userId === row.owner_id) return "owner";
     if (!user.username) return null;
+    if (this.superUsers.has(normalizeName(user.username))) return "editor";
     const hit = this.db.prepare(`SELECT 1 FROM channel_editors WHERE channel_id = ? AND username = ?`).get(channelId, normalizeName(user.username));
     return hit ? "editor" : null;
   }
@@ -302,14 +306,16 @@ export class QueueService extends EventEmitter<{ changed: [channelId: number] }>
     return !!this.db.prepare(`SELECT 1 FROM kick_mods WHERE id = ?`).get(`${channelId}:${userId}`);
   }
 
-  /** Every channel this user can control: their own first, then the ones they help with. */
+  /** Every channel this user can control: their own first, then the ones they help with (all of them for a super user). */
   channelsFor(user: DashboardLogin): (ChannelInfo & { role: "owner" | "editor" })[] {
     const own = user.userId === null ? [] : (this.db.prepare(`SELECT * FROM channels WHERE owner_id = ?`).all(user.userId) as ChannelRow[]);
-    const helping = user.username
-      ? (this.db
+    const helping = !user.username
+      ? []
+      : this.superUsers.has(normalizeName(user.username))
+      ? (this.db.prepare(`SELECT * FROM channels ORDER BY display_name`).all() as ChannelRow[])
+      : (this.db
           .prepare(`SELECT c.* FROM channels c JOIN channel_editors e ON e.channel_id = c.id WHERE e.username = ? ORDER BY c.display_name`)
-          .all(normalizeName(user.username)) as ChannelRow[])
-      : [];
+          .all(normalizeName(user.username)) as ChannelRow[]);
     return [
       ...own.map((r) => ({ ...toChannel(r), role: "owner" as const })),
       ...helping.filter((r) => r.owner_id !== user.userId).map((r) => ({ ...toChannel(r), role: "editor" as const })),

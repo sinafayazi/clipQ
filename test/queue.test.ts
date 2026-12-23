@@ -699,6 +699,21 @@ describe("dashboard access", () => {
     ]);
   });
 
+  it("a super user controls every channel as a mod, their own as its owner", () => {
+    const boss = { userId: 7, username: "Siiinfa" };
+    q.upsertChannel({ id: 7, slug: "siiinfa", displayName: "Siiinfa", chatroomId: 9 }, 7);
+    expect(q.canControl(CH, boss)).toBeNull();
+    q.superUsers = new Set(["siiinfa"]);
+    expect(q.canControl(CH, boss)).toBe("editor"); // not the access list: that's the owner's
+    expect(q.canControl(999, boss)).toBeNull(); // no such channel
+    expect(q.channelsFor(boss).map((c) => [c.slug, c.role])).toEqual([
+      ["siiinfa", "owner"],
+      ["erph", "editor"],
+    ]);
+    expect(q.canControl(CH, mod)).toBeNull(); // nobody else gains anything
+    expect(q.channelsFor(mod)).toEqual([]);
+  });
+
   it("rejects things that aren't usernames", () => {
     expect(q.addEditor(CH, "not a name")).toBe(false);
     expect(q.addEditor(CH, "")).toBe(false);
